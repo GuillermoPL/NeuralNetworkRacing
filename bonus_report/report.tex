@@ -1,0 +1,188 @@
+\documentclass[11pt]{article}
+\usepackage[margin=2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage[font=small,skip=4pt]{caption}
+\setlength{\parskip}{2pt}
+\makeatletter
+\renewcommand\paragraph{\@startsection{paragraph}{4}{\z@}{4pt}{-0.6em}{\normalfont\normalsize\bfseries}}
+\renewcommand\section{\@startsection{section}{1}{\z@}{8pt}{4pt}{\normalfont\large\bfseries}}
+\makeatother
+
+\begin{document}
+\begin{center}{\Large\bfseries Bonus Assignment: Neuro-Evolution for Autonomous Racing}\\[2pt]
+COSC 4550/5550 -- Introduction to Artificial Intelligence, Fall 2026 \quad|\quad Guillermo F. Parra López % TODO
+\end{center}
+
+\noindent\textbf{Original code:} \url{https://github.com/TomasBrezina/NeuralNetworkRacing} (T.~B\v{r}ezina, CC BY-NC 4.0).
+\textbf{My code and results:} \url{https://github.com/GuillermoPL/NeuralNetworkRacing}.
+\textbf{Demo video:} \url{https://youtu.be/3HC4KvUGkjQ}.
+\textbf{AI tools:} Claude (Anthropic) helped read the code, extract data from the recording, make the plots and draft
+this text, which I reviewed. All results come from runs on my own machine.
+
+%==================================================================
+\section*{Part A: Reproduce and Understand}
+
+\paragraph{Setup.}
+I ran the repository on Windows~11 with Python~3.10 (\texttt{pyglet 1.5.29}, \texttt{numpy}, \texttt{pillow}) and the default
+\texttt{config.json} (population~40, mutation rate~0.6, 30\,s per generation), starting from random weights.
+
+\begin{figure}[H]
+\centering\captionsetup[subfigure]{font=footnotesize}
+\begin{subfigure}{0.245\linewidth}\includegraphics[width=\linewidth]{figures/gen20_first_corner.jpg}
+\caption{Gen.~20: all crash at 1st corner.}\end{subfigure}\hfill
+\begin{subfigure}{0.245\linewidth}\includegraphics[width=\linewidth]{figures/gen43_debug.jpg}
+\caption{Gen.~43, debug: sensors, checkpoints.}\end{subfigure}\hfill
+\begin{subfigure}{0.245\linewidth}\includegraphics[width=\linewidth]{figures/gen45_pack.jpg}
+\caption{Gen.~45: the pack clears the chicane.}\end{subfigure}\hfill
+\begin{subfigure}{0.245\linewidth}\includegraphics[width=\linewidth]{figures/gen49_leader.jpg}
+\caption{Gen.~49: leader at 63 checkpoints.}\end{subfigure}
+\caption{Frames from the screen recording of the first 50 generations.}
+\label{fig:shots}
+\end{figure}
+
+\paragraph{Network.}
+Each car is driven by a fully connected network of shape $[6,4,3,2]$. The \textbf{6 inputs} are five ray-cast sensors
+(at about $0^\circ$, $\pm28^\circ$ and $\pm80^\circ$ from the heading), each giving the distance to the track edge normalised to $[0,1]$,
+plus the speed divided by the maximum speed. The \textbf{2 outputs} are steering, $2(o_0-0.5)\in[-1,1]$, and throttle, $o_1\in[0,1]$.
+The weights start uniform in $[-0.5,0.5]$. The network has \emph{no biases} and \emph{no hidden activation}: only the output uses a sigmoid.
+The policy is therefore really $\mathbf{o}=\sigma(W\mathbf{x})$ with $W=W_1W_2W_3$.
+
+\paragraph{Fitness, selection and mutation.}
+\emph{Fitness} is the number of checkpoints passed. A car stops when a sensor sees a wall closer than 30\,px, and a generation ends when all cars
+have stopped or after 30\,s. Ties should go to the car closest to the next checkpoint, but the code in \texttt{objects.py} ranks the \emph{farther} car higher.
+\emph{Selection} keeps the top~3 networks as parents for the 40 children (round-robin). \emph{Mutation} adds uniform noise
+$\mathcal{U}(-0.5,0.5)\times0.6$ to every weight of every child. There is no crossover and \emph{no elitism}, so even the best parent is mutated.
+This is a simple $(\mu,\lambda)$ evolution strategy with $\mu=3$ and $\lambda=40$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.56\linewidth]{figures/best_score.pdf}
+\caption{Best score so far per generation in the recorded run (population 40, mutation 0.6).}
+\label{fig:progress}
+\end{figure}
+
+\paragraph{Behaviour across generations} (Figure~\ref{fig:progress}).
+In \textbf{generations 1--42}, every car crashed at the first 90$^\circ$ corner (best score 3, 1--4\,s per generation).
+All cars had the same score, so selection had nothing to choose between.
+In \textbf{generation 43}, a mutation finally took the corner, and from then on progress was fast. The best score reached 14, 32, 36 and 42, then
+92 in generation 48 and 98 in generation 49. By then cars followed the track and slowed before tight bends.
+Learning was \emph{punctuated}: a long plateau, then quick improvement once one lucky mutation solved the bottleneck.
+
+%==================================================================
+\section*{Part B: Experiment and Analyze}
+
+\paragraph{Method.}
+The app uses a new random track on every launch and runs in real time. I therefore added \texttt{headless\_train.py}, which runs the
+\emph{same} simulation and evolution code without drawing, fixes the track with a seed and logs every generation.
+\texttt{run\_experiments.py} and \texttt{plot\_experiments.py} use it to run the grid and make the figures.
+Every run uses the same track (33 checkpoints per lap) and 50 generations, with 3 seeds per configuration. Only one parameter changes at a time.
+The best score caps at about 84 checkpoints, the most a car can drive in 30\,s, so I compare \textbf{speed of learning}:
+the generation of the first full lap.
+
+\begin{table}[H]
+\centering\small
+\input{summary_table.tex}
+\caption{3 runs per configuration, 50 generations. \emph{Final best}: mean $\pm$ SD. \emph{Pop.\ mean}: mean score of all cars in the last generation.
+\emph{Laps}: runs that completed a lap. \emph{1st lap}: mean generation of the first lap.}
+\label{tab:summary}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.49\linewidth]{figures/exp_population.pdf}\hfill
+\includegraphics[width=0.49\linewidth]{figures/exp_mutation.pdf}
+\caption{Best score so far. Lines show the mean of 3 runs, bands the min--max range, and the dashed line one lap.}
+\label{fig:exp}
+\end{figure}
+
+\paragraph{Population size (20, 40, 80).}
+All sizes learned to lap the track, and in generations they were similar (first lap at 11.3, 10.7 and 13.3), which is within the noise of 3 runs.
+More cars did not help, probably because only the top~3 become parents: extra children are more random tries around the same parents.
+Population~20 was less reliable ($80.3\pm3.8$) because a bad round of mutations can lose a good behaviour.
+Counting car evaluations instead of generations, small populations are much cheaper: about 226 evaluations to the first lap with 20 cars, 428 with 40 and 1064 with 80.
+
+\paragraph{Mutation rate (0.2, 0.6, 0.9).}
+This mattered far more. With \textbf{0.2} no run completed a lap, and the cars stayed stuck at the first corner for about 40 generations,
+the same plateau seen in Part~A. The noise was too small to produce the large change in steering that the corner needs.
+With \textbf{0.6} and \textbf{0.9} every run escaped quickly, and 0.9 was slightly faster (generation 9.0 vs.\ 10.7). Strong mutation also has a cost:
+the population mean was lower (36.9 vs.\ 39.5) because more mutated children crash. This is the exploration--exploitation trade-off,
+made sharper by the lack of elitism.
+
+%==================================================================
+\section*{Part C: Reflection and AI Concepts}
+
+\paragraph{1. Paradigm.}
+This is \textbf{evolutionary optimization} (neuroevolution): the weights are searched by selection and random mutation, without gradients.
+It is not \emph{supervised learning}, because there are no labelled examples of correct actions. It is also not standard \emph{reinforcement learning}.
+An RL agent improves one policy from a reward at every step, usually with value estimates or policy gradients and backpropagation.
+Here a whole population is scored once per episode and the best are kept. It is a gradient-free way to solve an RL-style problem:
+simple and robust to sparse rewards, but it needs many more episodes.
+
+\paragraph{2. Learning behaviour.}
+Most children are worse than their parents because mutation is blind. Progress depends on the rare child that changes in a useful direction,
+so it comes in jumps separated by plateaus. A \textbf{larger network is not necessarily better} (Table~\ref{tab:summary}).
+6-4-3-2 and 6-8-8-2 reach the same final score, while 6-2 learned a lap in only 1 of 3 runs. Since the hidden layers are linear, all three
+networks represent \emph{exactly the same} policies, $\sigma(W\mathbf{x})$ with $W\in\mathbb{R}^{2\times6}$. The differences come from how the
+weights are parameterized, which changes the scale of initialization and mutation, not from capacity. The bottleneck is the search.
+
+\paragraph{3. Generalization.}
+Mastering one track is \textbf{not} learning to drive. \texttt{evaluate\_generalization.py} trains on track~0 and tests the frozen best
+networks on 10 unseen tracks. On their training track, all 3 networks completed 2.5 laps without crashing. On new tracks, they
+\textbf{crashed in 17 of 30 drives}, and the same five tracks defeated all three. Fitness on one track rewards whatever works there,
+including behaviour that does not transfer.
+
+\paragraph{4. Limitation.}
+The main limitation is that \textbf{fitness is measured on a single track}, which causes this overfitting. A fix is to average fitness over several
+tracks and keep separate tracks for testing. I implemented and tested this in the extension (Appendix).
+Two smaller issues are the missing elitism and the inverted tie-break, which hides progress on plateaus such as the first corner.
+
+%==================================================================
+\newpage
+\section*{Appendix -- Optional Extension: Multi-Track Training}
+
+\paragraph{Change and motivation.}
+I changed only the \textbf{fitness evaluation} (\texttt{train\_multitrack.py}). Every network now drives 30\,s on \emph{four} training tracks
+(seeds 0, 101, 102 and 103), and its fitness is the \emph{mean laps} over them. Laps are checkpoints divided by checkpoints per lap, so all tracks count equally.
+Network, population, mutation, selection and the 50-generation budget are unchanged. A policy that memorises one corner sequence now scores poorly,
+so selection should favour rules that work on many layouts.
+
+\paragraph{Evaluation.}
+\texttt{compare\_extension.py} trains both methods with the same 3 seeds. It then tests every best network, frozen, on \textbf{20 unseen tracks}
+(seeds 1--20) that neither method saw during training.
+
+\begin{table}[H]
+\centering\small
+\input{extension_summary.tex}
+\caption{Baseline (track 0 only) vs.\ multi-track training, 3 networks each. \emph{Drives} = networks $\times$ tracks.
+Both methods are tested on the same 20 unseen tracks.}
+\label{tab:ext}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/extension_tracks.pdf}
+\caption{Laps completed in 30\,s on each unseen track (mean of 3 networks per method).}
+\label{fig:ext}
+\end{figure}
+
+\paragraph{Results.}
+On unseen tracks, multi-track training cut crashes from \textbf{58.3\% to 23.3\%}. It raised the share of drives with at least one lap from
+46.7\% to \textbf{81.7\%}, and the mean distance from 1.47 to \textbf{2.00 laps}. The gain is consistent: each multi-track network crashed on 3--6 of the 20 tracks,
+against 10--13 for each baseline network. The gain is largest on the tracks where the baseline failed (1, 10, 13, 17, 19, 20).
+On tracks the baseline already handled, both methods perform the same. Performance on the training tracks did not suffer (2.48 vs.\ 2.54 laps, no crashes for either).
+
+\paragraph{Discussion.}
+The modification works because it changes \emph{what} evolution optimises. One track rewards any weights that happen to clear its corners.
+Four tracks demand turns in both directions and different corner sequences, which pushes the network towards a general ``steer away from the
+closer wall'' rule. The cost is four times more simulation per generation. Tracks 5 and 16 still defeat both methods, so four tracks do not cover
+every situation. Next steps would be drawing new random training tracks every generation and adding elitism.
+
+\end{document}
